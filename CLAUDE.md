@@ -252,8 +252,8 @@ the actual code, the code wins — fix the file, don't trust the doc.
   Airtable record that couldn't be deleted during a rate-limit pause is queued
   (`airtable_cleanup`, ids only) and deleted later — the PII never lingers.
 - **Audit log** (`admin_actions`, `lib/audit.ts`, shown to every admin at `/admin/audit`):
-  announcements, hide/unhide, photo removal, nickname resets, manual syncs, role/ban
-  changes from Airtable, and automatic recoveries/refunds. Append-only; writing it never
+  announcements, hide/unhide, photo removal, nickname resets, manual syncs, role/ban/
+  eligibility-override changes from Airtable, and automatic recoveries/refunds. Append-only; writing it never
   blocks the action. Errors are logged without their query parameters (no PII in logs).
 
 ## Admin metrics
@@ -278,9 +278,11 @@ default 30) and reads the team's decisions back. Ownership is per field:
   and `role` when the row is first created, plus the `user` ↔ `user_not_idv`
   flip whenever someone's ID verification changes (those two values are
   Cubed-managed; the sync never touches a role set to admin or banned).
-- **The team edits** `role` (user | user_not_idv | admin | banned) and `ban_reason`
-  (internal, never shown to the user). `role` drives `users.is_admin` /
-  `users.is_banned`; a manual SQL flip of those columns is overwritten within a sync.
+- **The team edits** `role` (user | user_not_idv | admin | banned), `ban_reason`
+  (internal, never shown to the user) and the `Eligibility Override` checkbox.
+  `role` drives `users.is_admin` / `users.is_banned`; a manual SQL flip of those
+  columns is overwritten within a sync. The override flag (see "Eligibility
+  gating") is also read back every sync.
 - A row exists only for someone who already has an account — a first-time
   signup that is hard-blocked, or that answers 12-or-under / 19+ on the age
   screen, never gets one. Existing admins/bans are copied
@@ -328,6 +330,16 @@ in Hack Club Auth to submit your project or get prizes." The banner's "I've
 verified" button re-checks Hack Club Auth immediately. Their projects never
 appear in the Gallery, and their Airtable Users `role` is `user_not_idv`
 (Cubed flips it to `user` when they verify; admin/banned stay the team's).
+**The manual override** (`users.eligibility_override`, set from the Airtable
+Users table's `Eligibility Override` checkbox) is derived at read time by
+`effectiveYswsStatus()` (`lib/eligibility.ts` is called
+by session lookup, the live submit/buy re-check and the Gallery SQL), never
+written over `users.ysws_status`: the stored column keeps telling the truth, so
+unticking the box takes effect on the next ~10s users sync. It only ever turns
+a status into `verified_eligible` — `rejected`, a Hackatime ban and a team ban
+all still block. Existing approved work, balance and placed orders are never
+clawed back either way; the override only restores new submits/buys/upvotes and
+Gallery visibility.
 **New unverified people see an age screen first** (`/age`, backend
 `POST /auth/age`): "12 or under" and "19 or older" create NOTHING — no row, no
 session, nothing in Airtable — and only set a browser-side cookie so that same

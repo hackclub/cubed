@@ -6,7 +6,7 @@ import { getCookie } from "hono/cookie";
 import { db } from "../db/client.js";
 import { sessions, userActivity, users } from "../db/schema.js";
 import type { YswsStatus } from "../integrations/hackclub-auth.js";
-import { eligibilityBlockReason, isIdVerified } from "./eligibility.js";
+import { effectiveYswsStatus, eligibilityBlockReason, isIdVerified } from "./eligibility.js";
 
 // Sliding: a session expires after 14 idle days (renewed when used, at most once a
 // day) and never lives longer than 90 days in total, whatever the activity.
@@ -58,6 +58,7 @@ export async function lookupSession(sessionToken: string): Promise<SessionLookup
       isBanned: users.isBanned,
       hackatimeBanned: users.hackatimeBanned,
       yswsStatus: users.yswsStatus,
+      eligibilityOverride: users.eligibilityOverride,
       molesBalance: users.molesBalance,
       onboardedAt: users.onboardedAt,
     })
@@ -69,7 +70,13 @@ export async function lookupSession(sessionToken: string): Promise<SessionLookup
     return { status: "none" };
   }
 
-  const { expiresAt, sessionCreatedAt, isBanned, ...user } = rows[0];
+  const { expiresAt, sessionCreatedAt, isBanned, ...row } = rows[0];
+  // The stored column stays honest (the real Hack Club Auth answer); the team's
+  // override is applied here so every reader — /me, middleware, route gates — agrees.
+  const user: SessionUser = {
+    ...row,
+    yswsStatus: effectiveYswsStatus(row.yswsStatus, row.eligibilityOverride),
+  };
   const now = Date.now();
   // Expired when idle too long, or when it has simply lived past the absolute maximum.
   if (expiresAt.getTime() < now || sessionCreatedAt.getTime() + SESSION_MAX_AGE_MS < now) {
@@ -118,6 +125,8 @@ export type SessionUser = {
   isAdmin: boolean;
   hackatimeBanned: boolean;
   yswsStatus: YswsStatus | null;
+  // The raw team toggle; yswsStatus above is already the effective value.
+  eligibilityOverride: boolean;
   molesBalance: number;
   onboardedAt: Date | null;
 };

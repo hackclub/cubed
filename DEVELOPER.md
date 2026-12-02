@@ -304,7 +304,9 @@ moles from) before setting Status to Approved.
 "Users" table and lets the team control access from it: the `role` column
 (`user` | `user_not_idv` | `admin` | `banned`) sets admin and ban status in the app within about
 30 seconds, `ban_reason` is the team's internal note, and `block_reason` is
-written by Cubed with the automatic reason (Hackatime ban, over 18, ...). A row
+written by Cubed with the automatic reason (Hackatime ban, over 18, ...). The
+`Eligibility Override` checkbox lifts the automatic age/verification block (never
+a rejection or a ban) without changing the stored Hack Club Auth result. A row
 exists only for someone who already has an account. If Airtable can't be read or
 a role is blank, nothing changes. Anyone who can edit that table can make anyone
 an admin, so keep its access limited. A banned person sees the "Account
