@@ -183,6 +183,13 @@
       "when": 1792519967508,
       "tag": "0025_hackatime_activity",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1796238102914,
+      "tag": "0026_cooing_micromacro",
+      "breakpoints": true
     }
   ]
 }

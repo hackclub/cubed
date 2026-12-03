@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
-import { and, asc, desc, eq, ilike, inArray, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, inArray, or, sql, type SQL } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { projectUpvotes, projects, users } from "../db/schema.js";
 import { requireAuth, requireVerified, type SessionContext } from "../lib/session.js";
@@ -15,14 +15,18 @@ const GALLERY_STATUSES = ["draft", "submitted", "approved"] as const;
 
 // Every gallery route requires a login (the data is about minors). What it may show is
 // enforced here once rather than trusted to the frontend: drafts, submitted and approved projects (never rejected ones),
-// not hidden by an admin, and owned by someone who is ID verified and not
-// banned (team ban or Hackatime ban). Everything of an unverified or banned
-// owner disappears from the gallery entirely.
+// not hidden by an admin, and owned by someone who is ID verified (or has the team's
+// eligibility override) and not banned (team ban or Hackatime ban). Everything of an
+// unverified or banned owner disappears from the gallery entirely.
 // Admins skip the hidden filter so they can find and unhide things.
 function visibleConditions(isAdmin: boolean): SQL[] {
   return [
     inArray(projects.status, [...GALLERY_STATUSES]),
-    eq(users.yswsStatus, "verified_eligible"),
+    // Mirrors effectiveYswsStatus in lib/eligibility.ts: an override never beats a rejection.
+    or(
+      eq(users.yswsStatus, "verified_eligible"),
+      and(eq(users.eligibilityOverride, true), sql`${users.yswsStatus} is distinct from 'rejected'`),
+    )!,
     eq(users.isBanned, false),
     eq(users.hackatimeBanned, false),
     ...(isAdmin ? [] : [eq(projects.hidden, false)]),
@@ -178,7 +182,7 @@ galleryRoutes.post("/:id/view", requireAuth, zValidator("param", idParamSchema),
         eq(projects.id, projectId),
         inArray(projects.status, [...GALLERY_STATUSES]),
         eq(projects.hidden, false),
-        sql`exists (select 1 from users where users.id = projects.user_id and users.ysws_status = 'verified_eligible' and users.is_banned = false and users.hackatime_banned = false)`,
+        sql`exists (select 1 from users where users.id = projects.user_id and (users.ysws_status = 'verified_eligible' or (users.eligibility_override and users.ysws_status is distinct from 'rejected')) and users.is_banned = false and users.hackatime_banned = false)`,
       ),
     )
     .returning({ viewCount: projects.viewCount });

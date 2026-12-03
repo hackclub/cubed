@@ -20,6 +20,13 @@ export function eligibilityBlockReason(hackatimeBanned: boolean, yswsStatus: Ysw
   return null;
 }
 
+// The team's Airtable "Eligibility Override" checkbox: treat age/verification as
+// verified. A rejection is deliberately left alone; bans are checked separately.
+export function effectiveYswsStatus(yswsStatus: YswsStatus | null, override: boolean): YswsStatus | null {
+  if (!override || yswsStatus === "rejected") return yswsStatus;
+  return "verified_eligible";
+}
+
 // The only status that unlocks submitting, buying and upvoting. Everything
 // else (needs_submission, pending, not_found, or never checked) is "not
 // verified": allowed in, but read-only.

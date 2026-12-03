@@ -95,6 +95,9 @@ export const users = pgTable(
   // doesn't invalidate the session, it redirects to an explanatory page.
   hackatimeBanned: boolean("hackatime_banned").notNull().default(false),
   yswsStatus: yswsStatusEnum("ysws_status"),
+  // Team-set in the Airtable Users table ("Eligibility Override"), e.g. for someone
+  // who turned 19 mid-YSWS; never overrides a rejection or a Hackatime/team ban.
+  eligibilityOverride: boolean("eligibility_override").notNull().default(false),
   molesBalance: integer("moles_balance").notNull().default(0),
   // Set only when someone WITHOUT ID verification declares on the age screen
   // that they are 13-18 (kept as a legal record). Anyone who answers "12 or

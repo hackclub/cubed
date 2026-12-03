@@ -9,10 +9,10 @@ import { db } from "../db/client.js";
 import { users } from "../db/schema.js";
 import { fetchHackatimeTrustLevel } from "../integrations/hackatime.js";
 import { checkYswsEligibility } from "../integrations/hackclub-auth.js";
-import { eligibilityBlockReason, isIdVerified, type BlockReason } from "./eligibility.js";
+import { effectiveYswsStatus, eligibilityBlockReason, isIdVerified, type BlockReason } from "./eligibility.js";
 import type { SessionUser } from "./session.js";
 
-type EligibilityUser = Pick<SessionUser, "id" | "slackId" | "hackatimeBanned" | "yswsStatus">;
+type EligibilityUser = Pick<SessionUser, "id" | "slackId" | "hackatimeBanned" | "yswsStatus" | "eligibilityOverride">;
 
 async function resolveEligibility(user: EligibilityUser) {
   // Both swallow their own errors and return null on a hiccup. For page
@@ -25,13 +25,15 @@ async function resolveEligibility(user: EligibilityUser) {
   ]);
 
   const hackatimeBanned = trustLevel !== null ? trustLevel === "red" : user.hackatimeBanned;
-  const resolvedYswsStatus = yswsStatus ?? user.yswsStatus;
+  const resolvedYswsStatus = effectiveYswsStatus(yswsStatus ?? user.yswsStatus, user.eligibilityOverride);
 
   if (trustLevel !== null || yswsStatus !== null) {
     await db
       .update(users)
       .set({
         ...(trustLevel !== null ? { hackatimeBanned } : {}),
+        // Store what Hack Club Auth actually said, not the override — the override
+        // is derived at read time so unchecking it takes effect immediately.
         ...(yswsStatus !== null ? { yswsStatus } : {}),
       })
       .where(eq(users.id, user.id));

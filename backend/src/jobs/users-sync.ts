@@ -5,7 +5,8 @@
 //     signed_up_at, block_reason (the automatic Hackatime/eligibility reason),
 //     last_sync_at — and `role` ONLY when the row is first created.
 //   Airtable → Postgres: `role` (user | admin | banned) → users.is_admin /
-//     users.is_banned. ban_reason is written by the team, never by this job.
+//     users.is_banned, and the "Eligibility Override" checkbox → users.eligibility_override.
+//     ban_reason is written by the team, never by this job.
 //
 // A row is created only for someone who already has a Cubed account, so a
 // first-time signup that fails eligibility never shows up here. Safety: if
@@ -19,7 +20,7 @@ import { db } from "../db/client.js";
 import { projects, users } from "../db/schema.js";
 import { airtableCoolingDown, createRecords, listRecords, updateRecords } from "../integrations/airtable.js";
 import { deleteAllSessionsForUser } from "../lib/session.js";
-import { eligibilityBlockReason, isIdVerified, type BlockReason } from "../lib/eligibility.js";
+import { effectiveYswsStatus, eligibilityBlockReason, isIdVerified, type BlockReason } from "../lib/eligibility.js";
 import { config } from "../config.js";
 import { logAdminAction } from "../lib/audit.js";
 import { runExclusive } from "../lib/exclusive.js";
@@ -81,6 +82,7 @@ export async function syncUsers() {
       isBanned: users.isBanned,
       hackatimeBanned: users.hackatimeBanned,
       yswsStatus: users.yswsStatus,
+      eligibilityOverride: users.eligibilityOverride,
       createdAt: users.createdAt,
     })
     .from(users);
@@ -102,11 +104,26 @@ export async function syncUsers() {
 
   for (const user of dbUsers) {
     const record = byId.get(user.id) ?? bySlack.get(user.slackId);
+    // Airtable omits unticked checkboxes, so a missing key means false. If the row
+    // is missing entirely, keep the flag already in Postgres (a glitch changes nothing).
+    const override = record ? record.fields["Eligibility Override"] === true : user.eligibilityOverride;
+    const effectiveUser = { ...user, yswsStatus: effectiveYswsStatus(user.yswsStatus, override) };
 
-    const blockReason = eligibilityBlockReason(user.hackatimeBanned, user.yswsStatus);
+    if (record && override !== user.eligibilityOverride) {
+      await db.update(users).set({ eligibilityOverride: override }).where(eq(users.id, user.id));
+      await logAdminAction({
+        actorId: null,
+        action: "user.eligibility_override_changed",
+        targetType: "user",
+        targetId: user.id,
+        details: `${user.slackId}: Eligibility Override ${user.eligibilityOverride ? "on" : "off"} -> ${override ? "on" : "off"} (set in the Airtable Users table)`,
+      });
+    }
+
+    const blockReason = eligibilityBlockReason(user.hackatimeBanned, effectiveUser.yswsStatus);
     const blockLabel = blockReason
       ? BLOCK_REASON_LABEL[blockReason]
-      : isIdVerified(user.yswsStatus)
+      : isIdVerified(effectiveUser.yswsStatus)
         ? ""
         : NEEDS_VERIFICATION_LABEL;
     const desired: Record<string, string> = {
@@ -120,7 +137,7 @@ export async function syncUsers() {
     };
 
     if (!record) {
-      toCreate.push({ ...desired, role: dbRole(user), last_sync_at: now });
+      toCreate.push({ ...desired, role: dbRole(effectiveUser), last_sync_at: now });
       continue;
     }
 
@@ -132,13 +149,13 @@ export async function syncUsers() {
         await db.update(users).set(next).where(eq(users.id, user.id));
         // Lifting a ban starts from a clean slate: old logins don't come back.
         if (user.isBanned && !next.isBanned) await deleteAllSessionsForUser(user.id);
-        console.log(`Users sync: ${user.slackId} role ${dbRole(user)} → ${role}`);
+        console.log(`Users sync: ${user.slackId} role ${dbRole(effectiveUser)} → ${role}`);
         await logAdminAction({
           actorId: null,
           action: "user.role_changed",
           targetType: "user",
           targetId: user.id,
-          details: `${user.slackId}: ${dbRole(user)} -> ${role} (set in the Airtable Users table)`,
+          details: `${user.slackId}: ${dbRole(effectiveUser)} -> ${role} (set in the Airtable Users table)`,
         });
       }
     }
@@ -146,7 +163,7 @@ export async function syncUsers() {
     // user <-> user_not_idv follows verification automatically; admin/banned never touched.
     const changedRole: Record<string, unknown> = {};
     if (role === "user" || role === "user_not_idv") {
-      const wanted = isIdVerified(user.yswsStatus) ? "user" : "user_not_idv";
+      const wanted = isIdVerified(effectiveUser.yswsStatus) ? "user" : "user_not_idv";
       if (role !== wanted) changedRole.role = wanted;
     }
 
