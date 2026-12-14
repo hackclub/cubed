@@ -151,6 +151,80 @@ adminRoutes.post("/users/:id/reset-nickname", zValidator("param", idParamSchema)
   return c.json(row);
 });
 
+adminRoutes.get(
+  "/users/lookup",
+  zValidator("query", z.object({ slackId: z.string().trim().min(1).max(64) })),
+  async (c) => {
+    const { slackId } = c.req.valid("query");
+    const [row] = await db
+      .select({ id: users.id, nickname: users.nickname, slackId: users.slackId, molesBalance: users.molesBalance })
+      .from(users)
+      .where(eq(users.slackId, slackId));
+    if (!row) return c.json({ error: "Not found" }, 404);
+    return c.json(row);
+  },
+);
+
+const molesAdjustSchema = z.object({
+  slackId: z.string().trim().min(1).max(64),
+  amount: z.number().int().min(1).max(100_000),
+  action: z.enum(["grant", "deduct"]),
+  note: text(1, 200),
+});
+
+// Manual balance correction / reward. One transaction: ledger row + balance.
+adminRoutes.post("/users/moles", bodyLimit({ maxSize: 10 * 1024 }), zValidator("json", molesAdjustSchema), async (c) => {
+  const actor = c.get("user")!;
+  const { slackId, amount, action, note } = c.req.valid("json");
+
+  const result = await db.transaction(async (tx) => {
+    const [target] = await tx
+      .select({ id: users.id, nickname: users.nickname, molesBalance: users.molesBalance })
+      .from(users)
+      .where(eq(users.slackId, slackId))
+      .for("update");
+    if (!target) return { error: "not_found" as const };
+
+    if (action === "deduct" && target.molesBalance < amount) {
+      return { error: "insufficient_balance" as const, balance: target.molesBalance };
+    }
+
+    const nextBalance = action === "grant" ? target.molesBalance + amount : target.molesBalance - amount;
+    if (nextBalance > 2_147_483_647) return { error: "balance_overflow" as const };
+    const reason = action === "grant" ? `Granted: ${note}` : `Deducted: ${note}`;
+
+    await tx.insert(transactions).values({
+      userId: target.id,
+      type: action === "grant" ? "earned" : "spent",
+      amount,
+      reason,
+      refId: null,
+      createdBy: actor.id,
+    });
+    await tx.update(users).set({ molesBalance: nextBalance }).where(eq(users.id, target.id));
+
+    return { ok: true as const, id: target.id, nickname: target.nickname, molesBalance: nextBalance };
+  });
+
+  if ("error" in result) {
+    if (result.error === "not_found") return c.json({ error: "Not found" }, 404);
+    if (result.error === "balance_overflow") return c.json({ error: "balance_overflow" }, 400);
+    return c.json({ error: "insufficient_balance", balance: result.balance }, 409);
+  }
+
+  await logAdminAction({
+    actorId: actor.id,
+    action: action === "grant" ? "user.moles_granted" : "user.moles_deducted",
+    targetType: "user",
+    targetId: result.id,
+    // Snapshot both identities: nicknames can be reset later, but the audit
+    // row must say who acted and who received the correction at the time.
+    details: `${action === "grant" ? "+" : "-"}${amount} moles by ${actor.nickname ?? actor.slackId} to ${result.nickname ?? "(no nickname)"} (${slackId}): ${note}`,
+  });
+
+  return c.json({ id: result.id, nickname: result.nickname, molesBalance: result.molesBalance });
+});
+
 // The audit trail: newest first, 50 per page. Admins only (the whole router is).
 adminRoutes.get("/audit", zValidator("query", z.object({ page: z.coerce.number().int().min(1).max(10_000).default(1) })), async (c) => {
   const { page } = c.req.valid("query");

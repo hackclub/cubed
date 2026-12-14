@@ -114,11 +114,13 @@ the actual code, the code wins — fix the file, don't trust the doc.
   `tutorial_declaration`, `Submission History`, `user_reviewer_notes`) and
   `Optional - Override Approved Moles`, or submits fail with an unknown-field 422.
 - **Moles economy**: `transactions` is the only source of truth for a
-  balance. Moles are earned in exactly one place — the Airtable sync job,
-  when a submission's reviewer status is a plain `"Approved"` (NOT
+  balance. Moles are normally earned by the Airtable sync job when a
+  submission's reviewer status is a plain `"Approved"` (NOT
   `"approved (no fraud review)"`, which is treated as still-pending and
-  re-checked later, never auto-credited) — and spent in exactly one
-  place — `POST /shop/:id/buy`. `moles = floor(approvedHours × 5)`, where
+  re-checked later, never auto-credited); admins can also manually grant or
+  deduct moles (`POST /admin/users/moles`, audited, balance+ledger in one
+  transaction) for one-off corrections/rewards. Moles are spent by
+  `POST /shop/:id/buy`. `moles = floor(approvedHours × 5)`, where
   `approvedHours` is a number the reviewer types into Airtable by hand;
   Cubed never computes or estimates it. A reviewer can instead fill in
   Airtable's "Optional - Override Approved Moles" field to credit an exact
