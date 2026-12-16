@@ -76,7 +76,7 @@ const announcements = announcementsRes.ok ? await announcementsRes.json() : [];
       </label>
       <label class="flex flex-col gap-1 text-sm font-bold">
         Amount (moles)
-        <input type="number" name="amount" required min="1" max="100000" step="1" class="rounded-none border-2 border-[#5c4429]/40 bg-white px-3 py-2 font-normal outline-none focus:border-[#5c4429]" />
+        <input type="number" name="amount" required min="1" max="500" step="1" class="rounded-none border-2 border-[#5c4429]/40 bg-white px-3 py-2 font-normal outline-none focus:border-[#5c4429]" />
       </label>
       <label class="flex flex-col gap-1 text-sm font-bold">
         Note (shown to the user)
@@ -204,9 +204,9 @@ const announcements = announcementsRes.ok ? await announcementsRes.json() : [];
     const action = e.submitter?.getAttribute?.("data-action") === "deduct" ? "deduct" : "grant";
     const data = new FormData(adjustForm);
     const slackId = String(data.get("slackId") || "").trim();
-    const amount = Number.parseInt(String(data.get("amount") || ""), 10);
+    const amount = Number(data.get("amount"));
     const note = String(data.get("note") || "").trim();
-    if (!slackId || !Number.isInteger(amount) || amount < 1 || !note) return;
+    if (!slackId || !Number.isInteger(amount) || amount < 1 || amount > 500 || !note) return;
 
     adjustingMoles = true;
     actionButtons.forEach((button) => { button.disabled = true; });

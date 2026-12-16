@@ -167,7 +167,7 @@ adminRoutes.get(
 
 const molesAdjustSchema = z.object({
   slackId: z.string().trim().min(1).max(64),
-  amount: z.number().int().min(1).max(100_000),
+  amount: z.number().int().min(1).max(500),
   action: z.enum(["grant", "deduct"]),
   note: text(1, 200),
 });
