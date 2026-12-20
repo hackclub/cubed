@@ -1,10 +1,10 @@
 ---
-// Deliberately minimal: post announcements and see read-only aggregate
-// stats. Nothing here lets an admin see private user data, approve/reject
-// a submission (Airtable only, by design), or issue refunds — so plain
-// HTML forms are enough, no Svelte island needed. Gated three ways:
-// AdminLayout's requireAdmin, middleware.ts's /admin/* redirect, and every
-// /api/admin/* route requiring `user.is_admin` server-side independently.
+// Deliberately minimal: post announcements, see read-only aggregate stats,
+// and adjust moles by Slack ID. Nothing here approves/rejects a submission
+// (Airtable only, by design) or issues refunds — so plain HTML forms are
+// enough, no Svelte island needed. Gated three ways: AdminLayout's
+// requireAdmin, middleware.ts's /admin/* redirect, and every /api/admin/*
+// route requiring `user.is_admin` server-side independently.
 import AdminLayout from "../../layouts/AdminLayout.astro";
 import { serverApiFetch } from "../../lib/api";
 
@@ -65,6 +65,34 @@ const announcements = announcementsRes.ok ? await announcementsRes.json() : [];
       Audit log &rarr;
     </a>
   </div>
+
+  <section class="mb-12">
+    <h2 class="mb-4 text-xl text-[#2e4a3d]" style="font-family: var(--font-anta);">Adjust moles</h2>
+    <p class="mb-3 text-sm text-black/70">Grant or deduct moles by Slack ID. The note is shown to the user in their moles history. This is audited.</p>
+    <form id="adjust-moles-form" class="mb-3 flex flex-col gap-3 rounded-none border-[6px] border-[#5c4429] bg-[#cfe0d5] p-5">
+      <label class="flex flex-col gap-1 text-sm font-bold">
+        Slack ID
+        <input type="text" name="slackId" required maxlength="64" placeholder="U012ABC34DE" class="rounded-none border-2 border-[#5c4429]/40 bg-white px-3 py-2 font-normal outline-none focus:border-[#5c4429]" />
+      </label>
+      <label class="flex flex-col gap-1 text-sm font-bold">
+        Amount (moles)
+        <input type="number" name="amount" required min="1" max="500" step="1" class="rounded-none border-2 border-[#5c4429]/40 bg-white px-3 py-2 font-normal outline-none focus:border-[#5c4429]" />
+      </label>
+      <label class="flex flex-col gap-1 text-sm font-bold">
+        Note (shown to the user)
+        <input type="text" name="note" required maxlength="200" placeholder="Prize correction / extra reward" class="rounded-none border-2 border-[#5c4429]/40 bg-white px-3 py-2 font-normal outline-none focus:border-[#5c4429]" />
+      </label>
+      <div class="flex flex-wrap gap-3">
+        <button type="submit" data-action="grant" class="w-fit cursor-pointer rounded-none border-2 border-[#5c4429] bg-app-mint px-4 py-2 text-sm font-bold uppercase tracking-wide hover:bg-app-mint/70">
+          Grant moles
+        </button>
+        <button type="submit" data-action="deduct" class="w-fit cursor-pointer rounded-none border-2 border-[#5c4429] bg-app-orange px-4 py-2 text-sm font-bold uppercase tracking-wide hover:bg-app-orange/70">
+          Deduct moles
+        </button>
+      </div>
+    </form>
+    <p id="adjust-moles-status" class="min-h-5 text-sm text-black/70"></p>
+  </section>
 
   <section>
     <h2 class="mb-4 text-xl text-[#2e4a3d]" style="font-family: var(--font-anta);">Announcements</h2>
@@ -146,7 +174,13 @@ const announcements = announcementsRes.ok ? await announcementsRes.json() : [];
       headers: { "Content-Type": "application/json", "X-Requested-With": "cubed" },
       body: JSON.stringify(body),
     });
-    if (!res.ok) throw new Error("Request failed");
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      const err = new Error(data.error || "Request failed");
+      err.data = data;
+      throw err;
+    }
+    return res.json().catch(() => null);
   }
 
   document.getElementById("new-announcement-form")?.addEventListener("submit", async (e) => {
@@ -157,6 +191,54 @@ const announcements = announcementsRes.ok ? await announcementsRes.json() : [];
       window.location.reload();
     } catch {
       alert("Couldn't post that announcement.");
+    }
+  });
+
+  let adjustingMoles = false;
+  const adjustForm = document.getElementById("adjust-moles-form");
+  const adjustStatus = document.getElementById("adjust-moles-status");
+  const actionButtons = adjustForm ? Array.from(adjustForm.querySelectorAll("button[data-action]")) : [];
+  adjustForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (adjustingMoles) return;
+    const action = e.submitter?.getAttribute?.("data-action") === "deduct" ? "deduct" : "grant";
+    const data = new FormData(adjustForm);
+    const slackId = String(data.get("slackId") || "").trim();
+    const amount = Number(data.get("amount"));
+    const note = String(data.get("note") || "").trim();
+    if (!slackId || !Number.isInteger(amount) || amount < 1 || amount > 500 || !note) return;
+
+    adjustingMoles = true;
+    actionButtons.forEach((button) => { button.disabled = true; });
+    adjustStatus.textContent = "Looking up user...";
+    try {
+      const lookupRes = await fetch(`${backendUrl}/admin/users/lookup?slackId=${encodeURIComponent(slackId)}`, { credentials: "include" });
+      const user = await lookupRes.json().catch(() => null);
+      if (!lookupRes.ok || !user || user.error) {
+        adjustStatus.textContent = "No user found for that Slack ID.";
+        return;
+      }
+      const verb = action === "grant" ? "Grant" : "Deduct";
+      const confirmed = window.confirm(
+        `${verb} ${amount} moles ${action === "grant" ? "to" : "from"} ${user.nickname ?? user.slackId} (${user.slackId})?\nCurrent balance: ${user.molesBalance} moles.\n\nNote shown to user: ${note}`,
+      );
+      if (!confirmed) {
+        adjustStatus.textContent = "Cancelled.";
+        return;
+      }
+
+      const result = await sendJson("POST", "/admin/users/moles", { slackId, amount, action, note });
+      adjustStatus.textContent = `Done. ${result.nickname ?? slackId} now has ${result.molesBalance} moles.`;
+      adjustForm.reset();
+    } catch (err) {
+      if (err?.data?.error === "insufficient_balance") {
+        adjustStatus.textContent = `Can't deduct that much. Current balance: ${err.data.balance} moles.`;
+        return;
+      }
+      adjustStatus.textContent = "That didn't work. Check the Slack ID and try again.";
+    } finally {
+      adjustingMoles = false;
+      actionButtons.forEach((button) => { button.disabled = false; });
     }
   });
 

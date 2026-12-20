@@ -18,6 +18,8 @@ const LABELS: Record<string, string> = {
   "project.photo_removed": "Removed a project photo",
   "project.submit_recovered": "Recovered a stuck submission",
   "user.nickname_reset": "Reset a nickname",
+  "user.moles_granted": "Granted moles",
+  "user.moles_deducted": "Deducted moles",
   "user.role_changed": "Role changed in Airtable",
   "user.eligibility_override_changed": "Eligibility override changed in Airtable",
   "order.refunded": "Refunded a stuck order",
@@ -61,7 +63,10 @@ const when = (value: string) => new Date(value).toISOString().replace("T", " ").
           {data.items.map((row) => (
             <tr class="border-b border-[#5c4429]/15 align-top last:border-0">
               <td class="whitespace-nowrap px-4 py-3 text-black/60">{when(row.createdAt)}</td>
-              <td class="px-4 py-3 font-bold">{row.actorId ? (row.actorNickname ?? "(removed user)") : "System"}</td>
+              <td class="px-4 py-3 font-bold">
+                {row.actorId ? (row.actorNickname ?? "(removed user)") : "System"}
+                {row.actorId && <span class="ml-1 font-mono text-[11px] font-normal text-black/40">{String(row.actorId).slice(0, 8)}</span>}
+              </td>
               <td class="px-4 py-3">{LABELS[row.action] ?? row.action}</td>
               <td class="px-4 py-3 text-black/70">
                 {row.details ?? ""}
